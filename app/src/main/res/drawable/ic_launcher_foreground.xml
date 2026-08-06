@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An open book + reading line, drawn in the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- left page -->
+    <path
+        android:fillColor="#FFFBEB"
+        android:pathData="M50,38 C45,34 38,32 32,32 L32,68 C38,68 45,70 50,74 Z" />
+    <!-- right page -->
+    <path
+        android:fillColor="#FEF3C7"
+        android:pathData="M58,38 C63,34 70,32 76,32 L76,68 C70,68 63,70 58,74 Z" />
+    <!-- spine -->
+    <path
+        android:fillColor="#B45309"
+        android:pathData="M50,38 L58,38 L58,74 L50,74 Z" />
+    <!-- left reading lines -->
+    <path
+        android:fillColor="#92400E"
+        android:pathData="M38,44 L48,46 M38,50 L48,52 M38,56 L48,58" />
+    <!-- right reading lines -->
+    <path
+        android:fillColor="#92400E"
+        android:pathData="M60,46 L70,44 M60,52 L70,50 M60,58 L70,56" />
+</vector>
