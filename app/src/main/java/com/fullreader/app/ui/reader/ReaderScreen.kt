@@ -327,7 +327,7 @@ fun ReaderScreen(
                 return saved.takeIf { layout.pageForOffset(within) == page }
             }
 
-            fun startTts() {
+            fun startTts(explicitOffset: Long? = null) {
                 if (parsed?.text.isNullOrBlank()) return
                 if (Build.VERSION.SDK_INT >= 33 && !requestedNotifications &&
                     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -335,7 +335,7 @@ fun ReaderScreen(
                     requestedNotifications = true
                     notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-                val start = if (bookStatus?.isFinished == true && bookStatus.chapterIndex == chapterIndex) 0L
+                val start = explicitOffset ?: if (bookStatus?.isFinished == true && bookStatus.chapterIndex == chapterIndex) 0L
                     else savedPositionOnPage() ?: lastAbsOffset?.takeIf { it in chapterStart until chapterStart + chapterLength }
                         ?: chapterStart
                 context.startForegroundService(TtsCommands.startIntent(context, book.id, book.title, start, ttsSettings))
@@ -654,12 +654,19 @@ fun ReaderScreen(
                 TtsPanelSheet(
                     book = book,
                     bookText = parsed?.text.orEmpty(),
+                    visibleChapter = chapterIndex,
                     cover = covers[book.id],
                     settings = ttsSettings,
                     studio = studio,
                     onSeekTrack = {
                         send(TtsCommands.serviceIntent(context, TtsCommands.ACTION_SEEK_TRACK)
                             .putExtra(TtsCommands.EXTRA_TRACK_MS, it))
+                    },
+                    onListenChapter = { index ->
+                        chapters.getOrNull(index)?.let { target ->
+                            jumpTo(target.charOffset)
+                            startTts(target.charOffset)
+                        }
                     },
                     status = bookStatus ?: TtsStatus(title = book.title),
                     voices = voices,

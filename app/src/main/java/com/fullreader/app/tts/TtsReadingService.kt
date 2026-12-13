@@ -303,17 +303,21 @@ class TtsReadingService : Service() {
             else if (currentSettings.playRecording && recordedChapters.isNotEmpty())
                 "第 ${startChapter + 1} 章还没有配音。请导入配音包，或在系统设置中启用语音引擎。"
             else "语音引擎初始化失败，请检查系统语音设置。",
-                systemSpeechError = startChapter !in failedRecordings)
+                atSpeechCursor = true)
             return
         }
         availableVoices = engine.listVoices()
         if (!selectNarrator(currentSettings)) {
             isRunning = false
             if (startChapter in failedRecordings) {
-                failStart("本章配音不可用，系统也缺少适合本书的离线语音。请重新导入配音包或安装语音。")
+                failStart("本章配音不可用，系统也缺少适合本书的离线语音。请重新导入配音包或安装语音。",
+                    atSpeechCursor = true)
+            } else if (currentSettings.playRecording && recordedChapters.isNotEmpty()) {
+                failStart("第 ${startChapter + 1} 章还没有配音，手机也缺少适用的离线语音。可导入本章配音，或安装系统语音。",
+                    atSpeechCursor = true)
             } else {
                 failStart("缺少适合本书的离线语音。请在系统语音设置中安装语音，或在旁白音色中手动选择。",
-                    systemSpeechError = true)
+                    atSpeechCursor = true)
             }
             return
         }
@@ -976,10 +980,25 @@ class TtsReadingService : Service() {
         }
     }
 
-    private fun failStart(message: String, systemSpeechError: Boolean = false) {
-        TtsStatusHolder.update(
-            TtsStatus(bookId = bookId, title = title, error = message, systemSpeechError = systemSpeechError)
+    private fun speechFailure(message: String): TtsStatus {
+        val position = currentPlaybackOffset()
+        val chapter = chapterOf(position.toInt())
+        return TtsStatus(
+            bookId = bookId, title = title, error = message, offset = position,
+            chapterIndex = chapter, chapterCount = chapterCount, chapterStopped = true,
+            systemSpeechError = chapter !in failedRecordings,
         )
+    }
+
+    private fun failStart(message: String, atSpeechCursor: Boolean = false) {
+        if (atSpeechCursor) {
+            // The next chapter may fail before the engine has emitted its first
+            // onStart callback. Commit its cursor even when the screen is off.
+            saveProgress(flush = true)
+            TtsStatusHolder.update(speechFailure(message))
+        } else {
+            TtsStatusHolder.update(TtsStatus(bookId = bookId, title = title, error = message))
+        }
         if (startNextBook()) return
         stopForegroundCompat()
         stopSelf()
@@ -998,10 +1017,7 @@ class TtsReadingService : Service() {
         val switchingSource = nextBook?.getStringExtra(TtsCommands.EXTRA_BOOK_ID) == bookId && bookId != null
         if (!switchingSource) sleepTimer.cancel()
         if (playbackError != null) {
-            TtsStatusHolder.update(TtsStatus(
-                bookId = bookId, title = title, error = playbackError,
-                systemSpeechError = chapterOf(playbackOffset.toInt()) !in failedRecordings,
-            ))
+            TtsStatusHolder.update(speechFailure(requireNotNull(playbackError)))
         } else if (sleepTarget != null) {
             // Account for trailing whitespace after the last spoken sentence.
             // Keep the open reader on the same page as the persisted resume point.

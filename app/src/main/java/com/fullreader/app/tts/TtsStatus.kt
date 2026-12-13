@@ -50,10 +50,27 @@ data class TtsStatus(
 ) {
     /** A local recording doesn't require a system voice. Preserve book and
      * damaged-track errors, and leave the service's retry state untouched. */
-    fun forPlaybackSource(recorded: Boolean): TtsStatus =
-        if (recorded && !trackUnavailable && systemSpeechError && error != null)
+    fun forPlaybackSource(
+        recorded: Boolean,
+        visibleChapter: Int = chapterIndex,
+        autoFollow: Boolean = true,
+    ): TtsStatus {
+        if (error == null) return this
+        val differentChapter = chapterCount > 0 && visibleChapter != chapterIndex
+        // Keep the failure visible until the reader receives the new cursor.
+        // Once followed, it must not travel with the user to other chapters.
+        if (differentChapter && (chapterStopped || !autoFollow)) return this
+        return if (differentChapter || (recorded && !trackUnavailable && systemSpeechError)) {
             copy(error = null, systemSpeechError = false)
-        else this
+        } else this
+    }
+
+    /** Offer a detour only on an actual speech failure. Never skip text
+     * automatically and never present the failed chapter as its own remedy. */
+    fun nextRecordedChapter(recorded: Set<Int>): Int? {
+        if (error == null || !systemSpeechError || chapterIndex in recorded) return null
+        return recorded.filter { it > chapterIndex && it < chapterCount }.minOrNull()
+    }
 }
 
 object TtsStatusHolder {
@@ -62,7 +79,12 @@ object TtsStatusHolder {
     fun update(s: TtsStatus) { _state.value = s }
     fun clear() { _state.value = null }
     fun consumeChapterStop(stopped: TtsStatus) {
-        if (stopped.chapterStopped) _state.compareAndSet(stopped, null)
+        // A sleep stop is fully consumed. An error remains actionable after
+        // handing its position to the reader, without repeatedly moving it.
+        if (stopped.chapterStopped) {
+            val retained = if (stopped.error != null) stopped.copy(chapterStopped = false) else null
+            _state.compareAndSet(stopped, retained)
+        }
     }
     fun consumeFinished(finished: TtsStatus) {
         if (finished.isFinished) _state.compareAndSet(finished, null)

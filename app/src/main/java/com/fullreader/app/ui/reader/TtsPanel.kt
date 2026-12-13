@@ -219,10 +219,12 @@ private val SLEEP_PRESETS = listOf("关闭" to -1, "15分" to 15, "30分" to 30,
 fun TtsPanelSheet(
     book: Book,
     bookText: String,
+    visibleChapter: Int,
     cover: File?,
     settings: TtsSettings,
     studio: StudioFiles,
     onSeekTrack: (Int) -> Unit,
+    onListenChapter: (Int) -> Unit,
     status: TtsStatus,
     voices: List<TtsVoice>,
     autoFollow: Boolean,
@@ -242,7 +244,7 @@ fun TtsPanelSheet(
 
     val recorded = settings.playRecording && !status.trackUnavailable &&
         (studio.available || status.track != null)
-    val displayStatus = status.forPlaybackSource(recorded)
+    val displayStatus = status.forPlaybackSource(recorded, visibleChapter, autoFollow)
     val playback = playbackUi(displayStatus).let { ui ->
         if (recorded) ui.copy(actionLabel = ui.actionLabel.replace("朗读", "播放")) else ui
     }
@@ -262,6 +264,13 @@ fun TtsPanelSheet(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 NowPlayingHeader(book, cover, displayStatus, playback, recorded, onPrevChapter, onNextChapter)
+                if (settings.playRecording) {
+                    displayStatus.nextRecordedChapter(studio.recorded)?.let { index ->
+                        OutlinedButton(onClick = { onListenChapter(index) }, modifier = Modifier.fillMaxWidth()) {
+                            Text("跳过未配音内容，收听第 ${index + 1} 章")
+                        }
+                    }
+                }
                 if (recorded && status.track != null && (status.isPlaying || status.isPaused)) {
                     StudioTimeline(status.track, bookText, onSeekTrack)
                 }
