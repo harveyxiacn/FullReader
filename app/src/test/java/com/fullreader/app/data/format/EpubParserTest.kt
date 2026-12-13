@@ -34,5 +34,6 @@ class EpubParserTest {
             previousEnd = chapter.charOffset + chapter.charLength
         }
         assertEquals(book.text.length.toLong(), previousEnd)
+        assertEquals(book.chapters.indices.toList(), book.chapters.map { it.index })
     }
 }

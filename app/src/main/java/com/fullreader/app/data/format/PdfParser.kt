@@ -1,6 +1,5 @@
 package com.fullreader.app.data.format
 
-import com.fullreader.app.data.books.BookChapter
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.InputStream
@@ -46,22 +45,6 @@ object PdfParser {
 
     fun parse(input: InputStream, fileName: String): ParsedBook {
         val e = extractor.extract(input)
-        val title = e.title?.takeIf { it.isNotBlank() } ?: fileName.removeSuffix(".pdf")
-        val text = e.text.replace("\r\n", "\n").replace('\r', '\n')
-
-        val chapters = Chapterizer.chapterize(text)
-        val chapterList = if (chapters.isEmpty()) {
-            listOf(BookChapter(0, "正文", 0L, text.length))
-        } else chapters
-
-        return ParsedBook(
-            title = title,
-            author = e.author.orEmpty(),
-            language = "zh-CN",
-            description = e.subject.orEmpty(),
-            text = text,
-            chapters = chapterList,
-            formatName = "PDF",
-        )
+        return pdfContent(fileName, e.title, e.author, e.subject, e.text)
     }
 }

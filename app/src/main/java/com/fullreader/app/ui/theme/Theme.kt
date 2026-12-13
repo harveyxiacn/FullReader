@@ -1,10 +1,14 @@
 package com.fullreader.app.ui.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.lerp
 
 private val LightColors = lightColorScheme(
     primary = Amber,
@@ -48,14 +52,48 @@ private val DarkColors = darkColorScheme(
     error = ErrorDark,
 )
 
+/** Match the shelf, system controls and modal surfaces to the selected reading paper. */
+private fun schemeFor(palette: ReaderPalette): ColorScheme {
+    val base = if (palette.isDark) DarkColors else LightColors
+    val ink = palette.onBackground
+    val paper = palette.background
+    val container = lerp(paper, palette.accent, if (palette.isDark) 0.22f else 0.14f)
+    return base.copy(
+        primary = palette.accent,
+        onPrimary = paper,
+        primaryContainer = container,
+        onPrimaryContainer = ink,
+        secondaryContainer = lerp(paper, palette.accent, 0.10f),
+        onSecondaryContainer = ink,
+        tertiaryContainer = lerp(paper, ink, 0.09f),
+        onTertiaryContainer = ink,
+        background = paper,
+        onBackground = ink,
+        surface = paper,
+        onSurface = ink,
+        surfaceVariant = palette.barSurface,
+        onSurfaceVariant = lerp(ink, paper, 0.18f),
+        surfaceContainerLowest = paper,
+        surfaceContainerLow = lerp(paper, palette.barSurface, 0.5f),
+        surfaceContainer = palette.barSurface,
+        surfaceContainerHigh = lerp(palette.barSurface, ink, 0.035f),
+        surfaceContainerHighest = lerp(palette.barSurface, ink, 0.06f),
+        outline = lerp(ink, paper, 0.40f),
+        outlineVariant = lerp(ink, paper, 0.78f),
+    )
+}
+
 @Composable
 fun FullReaderTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    content: @Composable () -> Unit
+    readerPalette: ReaderPalette? = null,
+    content: @Composable () -> Unit,
 ) {
+    val palette = readerPalette ?: if (darkTheme) ReaderThemes.Night else ReaderThemes.Paper
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = remember(palette) { schemeFor(palette) },
         typography = AppTypography,
-        content = content
-    )
+    ) {
+        CompositionLocalProvider(LocalReaderPalette provides palette, content = content)
+    }
 }

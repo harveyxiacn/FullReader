@@ -6,6 +6,48 @@ import org.junit.Test
 
 class AloudBuilderTest {
 
+    @Test fun `infer only two standalone replies after an established exchange`() {
+        val tracker = RoleTracker()
+        fun read(line: String) = AloudBuilder.buildParagraph(line, 0, tracker, 0).utterances.last()
+        read("林晚说：“回来。”")
+        read("陆川说：“马上。”")
+        read("林晚问道：“听见了吗？”")
+        assertEquals("陆川", read("“听见了。”").speaker)
+        assertTrue(read("“好。”").inferredSpeaker)
+        assertEquals(null, read("“等一下。”").speaker)
+        read("林晚说：“别走。”")
+        read("陆川说：“好的。”")
+        read("林晚说：“谢谢。”")
+        read("几天过去了。")
+        assertEquals(null, read("“你是谁？”").speaker)
+    }
+
+    @Test fun `speech direction before or after a line shapes the actual utterance`() {
+        val text = "林晚低声说：“我知道了。” “我知道了！”陆川怒喝道。门关上了。"
+        val lines = AloudBuilder.buildParagraph(text, 0, RoleTracker(), 0).utterances
+        val (soft, angry) = lines.filter { it.isDialogue }
+        assertEquals("林晚", soft.speaker)
+        assertEquals("陆川", angry.speaker)
+        assertEquals(Emotion.GENTLE, soft.emotion.emotion)
+        assertEquals(Emotion.ANGRY, angry.emotion.emotion)
+        assertTrue(soft.emotion.volume < angry.emotion.volume && soft.emotion.rate < angry.emotion.rate)
+        assertTrue(lines.filterNot { it.isDialogue }.all { it.role == RoleTracker.NARRATOR })
+        assertTrue(lines.all { text.substring(it.start, it.end) == it.text })
+    }
+
+    @Test fun `a question in the second sentence does not lift the first sentence`() {
+        val lines = AloudBuilder.buildParagraph("“我来了。你在哪？”", 0, RoleTracker(), 0).utterances
+        assertTrue(lines[1].emotion.pitch > lines[0].emotion.pitch)
+    }
+
+    @Test fun `unrelated narration and a following speaker do not direct a line`() {
+        val text = "众人怒吼。“可以。”林晚低声说：“走吧。”"
+        val lines = AloudBuilder.buildParagraph(text, 0, RoleTracker(), 0).utterances.filter { it.isDialogue }
+        assertEquals(null, lines[0].speaker)
+        assertEquals(Emotion.NEUTRAL, lines[0].emotion.emotion)
+        assertEquals(Emotion.GENTLE, lines[1].emotion.emotion)
+    }
+
     @Test fun `dialogue gets role and emotion`() {
         val text = "他笑道：「真有意思！」"
         val tracker = RoleTracker(maxRoles = 2)

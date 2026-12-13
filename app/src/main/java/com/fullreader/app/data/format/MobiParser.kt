@@ -26,6 +26,9 @@ class MobiParser {
 
     class MobiException(message: String) : Exception(message)
 
+    /** A PalmDOC opcode may legally continue in the next PDB record. */
+    private class PalmDocRecordBoundaryException : Exception()
+
     fun parse(input: InputStream, fileName: String): ParsedBook {
         val data = input.readBytes()
 
@@ -43,6 +46,12 @@ class MobiParser {
         for (i in 0 until numRecords) {
             val end = if (i + 1 < numRecords) recordOffsets[i + 1] else data.size
             recordEnds.add(end)
+        }
+        if (recordOffsets.indices.any { index ->
+                recordOffsets[index] !in 0..data.size || recordEnds[index] !in recordOffsets[index]..data.size
+            }
+        ) {
+            throw MobiException("MOBI 记录目录无效")
         }
 
         val rec0Start = recordOffsets[0]
@@ -65,7 +74,6 @@ class MobiParser {
         val mobiHeaderLen = readU32(data, mobiBase + 4)
         val mobiType = readU32(data, mobiBase + 8)
         val textEncoding = readU32(data, mobiBase + 0x0C)
-        val firstNonBookIndex = readU32(data, mobiBase + 0x40)
         val fullNameOffset = readU32(data, mobiBase + 0x44)
         val fullNameLength = readU32(data, mobiBase + 0x48)
         val locale = readU32(data, mobiBase + 0x4C)
@@ -73,6 +81,11 @@ class MobiParser {
         val huffRecordOffset = readU32(data, mobiBase + 0x60)
         val huffRecordCount = readU32(data, mobiBase + 0x64)
         val exthFlags = readU32(data, mobiBase + 0x70)
+        // Each text record may carry trailing index/overlap metadata. The
+        // bitmap lives late in the MOBI header and is absent from older files.
+        val extraDataFlags = if (mobiHeaderLen >= EXTRA_DATA_FLAGS_OFFSET + Int.SIZE_BYTES &&
+            mobiBase + EXTRA_DATA_FLAGS_OFFSET + Int.SIZE_BYTES <= rec0End
+        ) readU32(data, mobiBase + EXTRA_DATA_FLAGS_OFFSET) else 0
 
         // ---- EXTH metadata --------------------------------------------------
         val exth = mutableMapOf<Int, MutableList<ByteArray>>()
@@ -110,17 +123,25 @@ class MobiParser {
         }
 
         // ---- Decompress text ------------------------------------------------
-        val textRecords = ArrayList<ByteArray>()
-        val textRecordEnd = minOf(firstNonBookIndex, numRecords)
-        for (r in 1 until textRecordEnd) {
-            if (recordOffsets[r] >= data.size) break
-            textRecords.add(data.copyOfRange(recordOffsets[r], recordEnds[r]))
+        val availableTextRecords = numRecords - 1
+        if (textRecordCount !in 1..availableTextRecords) {
+            throw MobiException("MOBI 正文记录数量无效: $textRecordCount")
+        }
+        val textRecords = ArrayList<ByteArray>(textRecordCount)
+        for (recordIndex in 1..textRecordCount) {
+            val start = recordOffsets[recordIndex]
+            val end = recordEnds[recordIndex]
+            if (start !in 0..data.size || end !in start..data.size) {
+                throw MobiException("MOBI 正文记录范围无效")
+            }
+            val record = data.copyOfRange(start, end)
+            textRecords.add(removeTrailingExtraData(record, extraDataFlags))
         }
         if (textRecords.isEmpty()) throw MobiException("MOBI 文件缺少正文记录")
 
         val rawText: ByteArray = when (compression) {
             1 -> textRecords.reduce { a, b -> a + b }
-            2 -> palmDocLz77(textRecords)
+            2 -> palmDocLz77(textRecords, decompressedLimit(textLength))
             17480 -> huffmanDecompress(
                 data, recordOffsets, recordEnds,
                 huffRecordOffset.toInt(), huffRecordCount.toInt(), textRecords
@@ -139,8 +160,13 @@ class MobiParser {
 
         val text = mobiHtmlToText(cleaned)
         val chapters = Chapterizer.chapterize(text)
-        val chapterList = chapters.ifEmpty {
-            listOf(BookChapter(0, "正文", 0L, text.length))
+        val chapterList = when {
+            chapters.isEmpty() -> listOf(BookChapter(0, "正文", 0L, text.length))
+            chapters.first().charOffset > 0 -> buildList {
+                add(BookChapter(0, "正文", 0L, chapters.first().charOffset.toInt()))
+                chapters.forEachIndexed { index, chapter -> add(chapter.copy(index = index + 1)) }
+            }
+            else -> chapters
         }
 
         return ParsedBook(
@@ -158,20 +184,37 @@ class MobiParser {
     // ------------------------------------------------------------------
     // PalmDOC "LZ77" decompression (compression = 2)
     // ------------------------------------------------------------------
-    private fun palmDocLz77(records: List<ByteArray>): ByteArray {
-        // The compressed stream is continuous across records (2-byte ops may span
-        // record boundaries), so concatenate first.
-        val stream = ByteArray(records.sumOf { it.size })
-        var p = 0
-        for (r in records) {
-            r.copyInto(stream, p)
-            p += r.size
+    private fun palmDocLz77(records: List<ByteArray>, outputLimit: Int): ByteArray {
+        // Most producers reset PalmDOC at each PDB record. Older generators
+        // can split a two-byte opcode or a raw run across the record boundary,
+        // so retain a bounded continuous-stream fallback for those books.
+        try {
+            val out = BoundedByteBuffer(outputLimit)
+            for (record in records) {
+                out.write(palmDocLz77Record(record, outputLimit - out.size))
+            }
+            return out.toByteArray()
+        } catch (_: PalmDocRecordBoundaryException) {
+            // Fall through to one bounded continuous stream.
         }
-        val out = java.io.ByteArrayOutputStream(stream.size * 2)
+
+        val streamSize = records.sumOf { it.size.toLong() }
+        if (streamSize > Int.MAX_VALUE) throw MobiException("MOBI 压缩正文过大")
+        val stream = ByteArray(streamSize.toInt())
+        var offset = 0
+        for (record in records) {
+            record.copyInto(stream, offset)
+            offset += record.size
+        }
+        return palmDocLz77Record(stream, outputLimit)
+    }
+
+    /** PalmDOC restarts its LZ dictionary for every PDB text record. */
+    private fun palmDocLz77Record(record: ByteArray, outputLimit: Int): ByteArray {
+        val out = BoundedByteBuffer(outputLimit, record.size * 2)
         var i = 0
-        val n = stream.size
-        while (i < n) {
-            val b = stream[i++].toInt() and 0xFF
+        while (i < record.size) {
+            val b = record[i++].toInt() and 0xFF
             when {
                 // space + printable: <0xC0 + 0x80 pair> encodes " " + (b ^ 0x80)
                 b >= 0xC0 -> {
@@ -180,19 +223,21 @@ class MobiParser {
                 }
                 // 2-byte LZ77 copy
                 b >= 0x80 -> {
-                    if (i >= n) break
-                    val next = stream[i++].toInt() and 0xFF
+                    if (i >= record.size) throw PalmDocRecordBoundaryException()
+                    val next = record[i++].toInt() and 0xFF
                     val combined = (b shl 8) or next
                     val distance = (combined ushr 3) and 0x7FF
                     val length = (next and 0x07) + 3
                     if (distance == 0) {
-                        repeat(length) { out.write(0) }
-                    } else {
-                        val buf = out.toByteArray()
-                        var src = buf.size - distance
                         repeat(length) {
-                            out.write(buf[src].toInt() and 0xFF)
-                            src++
+                            out.write(0)
+                        }
+                    } else {
+                        if (distance > out.size) throw MobiException("PalmDOC 回引距离无效")
+                        repeat(length) {
+                            // The source moves with the growing output, which makes
+                            // overlapping backreferences work without copying history.
+                            out.write(out[out.size - distance])
                         }
                     }
                 }
@@ -200,14 +245,76 @@ class MobiParser {
                 b >= 0x09 -> out.write(b)
                 // copy `b` raw bytes verbatim from stream
                 b >= 0x01 -> {
-                    val end = minOf(i + b, n)
-                    out.write(stream, i, end - i)
-                    i = end
+                    if (i + b > record.size) throw PalmDocRecordBoundaryException()
+                    repeat(b) { byteOffset -> out.write(record[i + byteOffset].toInt() and 0xFF) }
+                    i += b
                 }
                 else -> out.write(0)
             }
         }
         return out.toByteArray()
+    }
+
+    /**
+     * MOBI stores optional per-record trailing data in reverse order. Bits 1–15
+     * identify variable-length entries and bit 0 encodes an overlap payload.
+     * This is deliberately applied before decompression, once per record.
+     */
+    private fun removeTrailingExtraData(record: ByteArray, flags: Int): ByteArray {
+        if (flags == 0 || record.isEmpty()) return record
+        var trailingSize = 0
+        // The overlap payload is physically last, so remove it before walking
+        // the reverse variable-length entries selected by bits 1–15.
+        if ((flags and 1) != 0) {
+            val overlapSize = (record.last().toInt() and 0x03) + 1
+            trailingSize += overlapSize
+        }
+        for (bit in 1..15) {
+            if ((flags and (1 shl bit)) == 0) continue
+            do {
+                if (trailingSize >= record.size) throw MobiException("MOBI 记录尾部数据无效")
+                trailingSize++
+            } while ((record[record.size - trailingSize].toInt() and 0x80) != 0)
+        }
+        if (trailingSize > record.size) throw MobiException("MOBI 记录尾部数据无效")
+        return record.copyOf(record.size - trailingSize)
+    }
+
+    private fun decompressedLimit(declaredTextLength: Int): Int {
+        val expected = declaredTextLength.toLong().coerceAtLeast(1L)
+        val tolerated = maxOf(expected * 2, expected + MIN_DECOMPRESSED_SLACK)
+        return minOf(tolerated, MAX_DECOMPRESSED_TEXT_BYTES.toLong()).toInt()
+    }
+
+    /** Growable output with O(1) history reads for PalmDOC backreferences. */
+    private class BoundedByteBuffer(private val limit: Int, initialCapacity: Int = 32) {
+        private var bytes = ByteArray(minOf(limit.coerceAtLeast(1), initialCapacity.coerceAtLeast(1)))
+        var size = 0
+            private set
+
+        operator fun get(index: Int): Int = bytes[index].toInt() and 0xFF
+
+        fun write(value: Int) {
+            if (size >= limit) throw MobiException("MOBI 正文超过可读取大小")
+            ensureCapacity(size + 1)
+            bytes[size++] = value.toByte()
+        }
+
+        fun write(other: ByteArray) {
+            if (other.size > limit - size) throw MobiException("MOBI 正文超过可读取大小")
+            ensureCapacity(size + other.size)
+            other.copyInto(bytes, size)
+            size += other.size
+        }
+
+        fun toByteArray(): ByteArray = bytes.copyOf(size)
+
+        private fun ensureCapacity(required: Int) {
+            if (required <= bytes.size) return
+            val doubled = bytes.size.toLong() * 2
+            val capacity = minOf(limit.toLong(), maxOf(required.toLong(), doubled)).toInt()
+            bytes = bytes.copyOf(capacity)
+        }
     }
 
     // ------------------------------------------------------------------
@@ -356,6 +463,10 @@ class MobiParser {
     }
 
     companion object HtmlWalker {
+        private const val EXTRA_DATA_FLAGS_OFFSET = 0xE0
+        private const val MIN_DECOMPRESSED_SLACK = 64 * 1024L
+        private const val MAX_DECOMPRESSED_TEXT_BYTES = 128 * 1024 * 1024
+
         val blockTags = setOf(
             "p", "div", "h1", "h2", "h3", "h4", "h5", "h6",
             "li", "section", "blockquote", "article", "td", "th", "tr", "figcaption"

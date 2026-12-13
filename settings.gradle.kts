@@ -22,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "FullReader"
 include(":app")
+include(":studio-reader")
+project(":studio-reader").projectDir = file("tools/studio/reader")

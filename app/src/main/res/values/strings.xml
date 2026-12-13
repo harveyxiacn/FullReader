@@ -4,6 +4,6 @@
     <string name="bookshelf">书架</string>
     <string name="reader">阅读</string>
     <string name="settings">设置</string>
-    <string name="import_books">导入图书</string>
+    <string name="import_books">导入书籍</string>
     <string name="continue_reading">继续阅读</string>
 </resources>

@@ -8,6 +8,14 @@ class TxtParserTest {
 
     private fun sample() = requireNotNull(javaClass.getResourceAsStream("/samples/pg11.txt"))
 
+    @Test fun headingOrQuotedOpeningIsNotTheTitleOfTheEntireBook() {
+        for (opening in listOf("第一章 候车室", "CHAPTER II. Home", "“几点了？”", "雨没有停。")) {
+            val story = "\n$opening\n“是我。”\n第二章 天晴"
+            assertEquals("回家的路", TxtParser.parse(story.byteInputStream(), "回家的路.TXT").title)
+        }
+        assertEquals("North", TxtParser.parse("TITLE: North\nForeword".byteInputStream(), "file.txt").title)
+    }
+
     @Test
     fun parsesTxtAndFindsChapters() {
         val book = TxtParser.parse(sample(), "pg11.txt")
@@ -31,5 +39,19 @@ class TxtParserTest {
             previousEnd = chapter.charOffset + chapter.charLength
         }
         assertEquals(book.text.length.toLong(), previousEnd)
+    }
+
+    @Test
+    fun chapterizerKeepsNonBlankLeadInBeforeFirstHeading() {
+        val text = "\n短前言。\n第 1 章 开始\n正文。"
+
+        val chapters = Chapterizer.chapterize(text)
+
+        assertEquals(2, chapters.size)
+        assertEquals("前言", chapters[0].title)
+        assertEquals(0L, chapters[0].charOffset)
+        assertEquals(text.indexOf("第 1 章").toLong(), chapters[0].charLength.toLong())
+        assertEquals("第 1 章 开始", chapters[1].title)
+        assertEquals(chapters.indices.toList(), chapters.map { it.index })
     }
 }

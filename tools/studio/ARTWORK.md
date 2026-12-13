@@ -1,0 +1,7 @@
+# 《雨停之前》封面
+
+使用内置 imagegen 生成。原图转为 WebP 以缩小应用体积，供书架与播放面板共用。应用资源位于 `app/src/main/res/drawable-nodpi/rain_cover.webp`。
+
+## 生成提示词
+
+Create the finished portrait cover art of an original Chinese audio novella for an Android reader, aspect ratio about 0.72, full bleed, a single flat illustration with no mockup or outer margins. Exact title in four clearly readable Chinese characters “雨停之前”, arranged as one elegant horizontal line of expressive hand-brushed ivory Chinese calligraphy near the top center, each glyph large, correctly written. No other words, author, English or logo. A tiny wet ginger and white kitten tucked safely into a soft, dark folded coat on a honey-colored wooden bench in a quiet, empty bus station waiting room at blue hour. The kitten's face and one little white paw are a clear luminous focal point just below the middle. A damp kraft paper bag leans against the coat. Behind the bench a tall window streaked with silver raindrops, and a few blurred amber reflections in the wet street outside. A single overhead light creates a gentle pool of gold. Atmospheric contemporary illustrated literary fiction cover, tactile gouache with subtle paper grain, bold simplified shapes, cinematic depth, rich midnight teal and petrol blue shadows, warm amber and ivory highlights. Poetic, intimate, quietly hopeful. Strong legibility and silhouette at small thumbnail size. No people, no frames, no extra lettering, no watermark.

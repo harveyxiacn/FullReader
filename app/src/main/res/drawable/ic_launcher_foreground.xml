@@ -19,10 +19,14 @@
         android:pathData="M50,38 L58,38 L58,74 L50,74 Z" />
     <!-- left reading lines -->
     <path
-        android:fillColor="#92400E"
+        android:strokeColor="#92400E"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8"
         android:pathData="M38,44 L48,46 M38,50 L48,52 M38,56 L48,58" />
     <!-- right reading lines -->
     <path
-        android:fillColor="#92400E"
+        android:strokeColor="#92400E"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8"
         android:pathData="M60,46 L70,44 M60,52 L70,50 M60,58 L70,56" />
 </vector>

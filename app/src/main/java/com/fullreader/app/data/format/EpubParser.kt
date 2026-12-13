@@ -33,7 +33,10 @@ object EpubParser {
                     // appended below, or offset+length won't account for it.
                     val needsNewline = !text.endsWith("\n")
                     val title2 = heading ?: "第 ${i + 1} 节"
-                    chapters.add(BookChapter(i, title2, sb.length.toLong(), text.length + if (needsNewline) 1 else 0))
+                    // A spine can include empty navigation, cover or title resources.
+                    // Chapter indices address the emitted text stream, so they must
+                    // remain dense even when an earlier spine resource is skipped.
+                    chapters.add(BookChapter(chapters.size, title2, sb.length.toLong(), text.length + if (needsNewline) 1 else 0))
                     sb.append(text)
                     if (needsNewline) sb.append('\n')
                 }

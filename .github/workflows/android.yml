@@ -1,0 +1,150 @@
+name: Android CI and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: tools/studio/requirements-test.txt
+      - name: Prepare Android SDK and offline test dependencies
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" || ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          python -m pip install --only-binary=:all: -r tools/studio/requirements-test.txt
+      - name: Test reader, run lint and build R8 APK
+        run: |
+          ./gradlew --no-daemon --max-workers=2 --no-parallel --stacktrace \
+            :app:testDebugUnitTest :app:lintDebug :studio-reader:test :studio-reader:installReader :app:assembleRelease
+      - name: Check desktop scripts, original demo recordings and offline mixing
+        env:
+          HF_HUB_OFFLINE: '1'
+        run: |
+          test -s tools/studio/reader/build/reader/studio-reader.jar
+          python -m unittest discover -s tools/studio -v
+          python tools/studio/render.py tools/studio/examples/rain_scene.json --check
+          python tools/studio/render.py tools/studio/examples/雾里的歌声-已校对.json --check
+      - name: Check app identity and version
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" | sed -n '1p')
+          echo "$package"
+          [[ "$package" == "package: name='com.fullreader.app' "* ]]
+          version=$(sed -n "s/.*versionName='\([^']*\)'.*/\1/p" <<< "$package")
+          code=$(sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p" <<< "$package")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$code" =~ ^[0-9]+$ ]]
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            [[ "$GITHUB_REF_NAME" == "v$version" ]]
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+            prior=$(git tag -l 'v*.*.*' --merged "$GITHUB_SHA^" --sort=-v:refname | sed -n '1p')
+            previous=1
+            if [[ -n "$prior" ]]; then
+              previous=$(git show "$prior:app/build.gradle.kts" | awk '$1 == "versionCode" {print $3; exit}')
+            fi
+            [[ "$previous" =~ ^[0-9]+$ ]] && (( code > previous )) || { echo "Increase versionCode"; exit 1; }
+            mkdir -p candidate
+            cp "$apk" candidate/unsigned.apk
+            cp "docs/releases/$GITHUB_REF_NAME.md" candidate/notes.md
+            python -m zipfile -c candidate/FullReader-demo.zip tools/studio/examples/雾里的歌声.{txt,frvoice}
+            python -m zipfile -t candidate/FullReader-demo.zip
+          fi
+      - name: Transfer only this tag's verified build
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: candidate-${{ github.sha }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'harveyxiacn/FullReader'
+    environment: android-release
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-${{ github.sha }}
+          path: candidate
+      - name: Sign APK and verify certificate
+        working-directory: candidate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          CERT_SHA256: 3bdac8355bf8a2ce9a226c8bfe630226a381f9b5146ee7d5281433c8e1cb2ad6
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" ]]
+          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -n 1)
+          apk="FullReader-${GITHUB_REF_NAME#v}.apk"
+          umask 077
+          key=$(mktemp "$RUNNER_TEMP/reader.XXXXXX")
+          trap 'rm -f -- "$key"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$key"
+          unset KEYSTORE_BASE64
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias fullreader --ks-pass env:KEYSTORE_PASSWORD \
+            --key-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false --out "$apk" unsigned.apk
+          unset KEYSTORE_PASSWORD
+          "$tools/zipalign" -c 4 "$apk"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/verification.txt"
+          grep -Fqx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$RUNNER_TEMP/verification.txt"
+          grep -Fqx 'Number of signers: 1' "$RUNNER_TEMP/verification.txt"
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verification.txt"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verification.txt"
+          sha256sum "$apk" FullReader-demo.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify uploaded files before making the release public
+        working-directory: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          apk="FullReader-${tag#v}.apk"
+          if gh release view "$tag" --json isDraft --jq .isDraft > "$RUNNER_TEMP/draft" 2>/dev/null; then
+            grep -Fxq true "$RUNNER_TEMP/draft" || { echo "Release already published"; exit 1; }
+            gh release upload "$tag" "$apk" FullReader-demo.zip SHA256SUMS.txt --clobber
+          else
+            gh release create "$tag" --draft --verify-tag --title "FullReader ${tag#v}" \
+              --notes-file notes.md "$apk" FullReader-demo.zip SHA256SUMS.txt
+          fi
+          gh release download "$tag" -D downloaded --pattern "$apk" --pattern FullReader-demo.zip --pattern SHA256SUMS.txt
+          cmp SHA256SUMS.txt downloaded/SHA256SUMS.txt
+          (cd downloaded && sha256sum -c SHA256SUMS.txt)
+          gh release edit "$tag" --draft=false --latest

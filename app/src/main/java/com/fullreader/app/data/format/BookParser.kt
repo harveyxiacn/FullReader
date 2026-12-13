@@ -10,20 +10,19 @@ import java.io.InputStream
 object BookParser {
 
     fun parse(input: InputStream, fileName: String): ParsedBook {
-        val bytes = input.readBytes()
-        val lower = fileName.lowercase()
-
-        return when {
-            lower.endsWith(".txt") -> TxtParser.parse(bytes.inputStream(), fileName)
-            lower.endsWith(".epub") -> EpubParser.parse(bytes.inputStream(), fileName)
-            lower.endsWith(".mobi") || lower.endsWith(".azw3") || lower.endsWith(".azw") || lower.endsWith(".prc") ->
-                MobiParser().parse(bytes.inputStream(), fileName)
-            lower.endsWith(".pdf") -> PdfParser.parse(bytes.inputStream(), fileName)
-            else -> when (sniff(bytes)) {
-                "epub" -> EpubParser.parse(bytes.inputStream(), fileName)
-                "mobi" -> MobiParser().parse(bytes.inputStream(), fileName)
-                "pdf" -> PdfParser.parse(bytes.inputStream(), fileName)
-                else -> TxtParser.parse(bytes.inputStream(), fileName)
+        return when (fileName.substringAfterLast('.', "").lowercase()) {
+            "txt", "text" -> TxtParser.parse(input, fileName)
+            "epub" -> EpubParser.parse(input, fileName)
+            "mobi", "azw3", "azw", "prc" -> MobiParser().parse(input, fileName)
+            "pdf" -> PdfParser.parse(input, fileName)
+            else -> {
+                val bytes = input.readBytes()
+                when (sniff(bytes)) {
+                    "epub" -> EpubParser.parse(bytes.inputStream(), fileName)
+                    "mobi" -> MobiParser().parse(bytes.inputStream(), fileName)
+                    "pdf" -> PdfParser.parse(bytes.inputStream(), fileName)
+                    else -> TxtParser.parse(bytes.inputStream(), fileName)
+                }
             }
         }
     }

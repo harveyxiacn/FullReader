@@ -1,0 +1,8 @@
+gradlew text eol=lf
+*.bat text eol=crlf
+*.sh text eol=lf
+*.yml text eol=lf
+*.frvoice binary
+*.webp binary
+app/src/main/assets/*.txt text eol=lf
+tools/studio/examples/*.txt text eol=lf

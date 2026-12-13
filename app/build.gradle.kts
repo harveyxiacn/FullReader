@@ -12,8 +12,8 @@ android {
         applicationId = "com.fullreader.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -22,11 +22,16 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        debug {
+            // Keep the debug build fast to iterate on; R8 only runs for release.
+            isMinifyEnabled = false
         }
     }
 
@@ -41,7 +46,12 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+
+    // The bundled track is opened by file descriptor so playback can seek
+    // without decompressing or copying the entire audio into memory.
+    androidResources { noCompress += "frvoice" }
 
     packaging {
         resources {
@@ -107,16 +117,30 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
     implementation("io.coil-kt:coil-compose:2.7.0")
 
+    // MediaSession + MediaStyle notification: what makes headphone buttons,
+    // Bluetooth, the lock screen and Android Auto able to drive the reading.
+    implementation("androidx.media:media:1.7.0")
+
     // Book format parsers
     implementation("org.jsoup:jsoup:1.18.1")
     implementation("com.positiondev.epublib:epublib-core:3.1") {
         // epublib pulls both kxml2 (which already bundles org.xmlpull.v1) and the
         // legacy xmlpull:xmlpull stub, producing duplicate classes at packaging.
         exclude(group = "xmlpull", module = "xmlpull")
+        // Android already ships org.xmlpull.v1 and org.kxml2.io.KXmlParser in the
+        // framework. Packaging kxml2's own copy makes R8 fail outright with
+        // "Library class android.content.res.XmlResourceParser implements program
+        // class org.xmlpull.v1.XmlPullParser", because a framework class would end
+        // up implementing an app class.
+        exclude(group = "net.sf.kxml", module = "kxml2")
     }
     implementation("com.tom-roush:pdfbox-android:2.0.27.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
+    // JVM unit tests run without the Android framework, so the parser that the
+    // app gets for free at runtime has to be put back on the test classpath.
+    testImplementation("net.sf.kxml:kxml2:2.3.0")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
