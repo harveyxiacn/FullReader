@@ -99,6 +99,11 @@ jobs:
         with:
           name: candidate-${{ github.sha }}
           path: candidate
+      - name: Prepare the same Build Tools used for verification
+        run: |
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/apksigner" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;35.0.0"
+          fi
       - name: Sign APK and verify certificate
         working-directory: candidate
         env:
@@ -109,7 +114,7 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" ]]
-          tools=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -n 1)
+          tools="$ANDROID_HOME/build-tools/35.0.0"
           apk="FullReader-${GITHUB_REF_NAME#v}.apk"
           umask 077
           key=$(mktemp "$RUNNER_TEMP/reader.XXXXXX")
@@ -120,11 +125,20 @@ jobs:
             --key-pass env:KEYSTORE_PASSWORD --v4-signing-enabled false --out "$apk" unsigned.apk
           unset KEYSTORE_PASSWORD
           "$tools/zipalign" -c 4 "$apk"
-          "$tools/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/verification.txt"
-          grep -Fqx "Signer #1 certificate SHA-256 digest: $CERT_SHA256" "$RUNNER_TEMP/verification.txt"
-          grep -Fqx 'Number of signers: 1' "$RUNNER_TEMP/verification.txt"
-          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' "$RUNNER_TEMP/verification.txt"
-          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' "$RUNNER_TEMP/verification.txt"
+          report="$RUNNER_TEMP/verification.txt"
+          "$tools/apksigner" verify --verbose --print-certs "$apk" | tee "$report"
+          # The signer label changes between SDK releases. Match the certificate
+          # field only, never the public-key digest or a subset of a fingerprint.
+          actual=$(sed -nE 's/^.* certificate SHA-256 digest: ([0-9a-fA-F]{64})$/\1/p' "$report")
+          if [[ "${actual,,}" != "$CERT_SHA256" ]]; then
+            echo "::error::Expected exactly one matching FullReader signing certificate"
+            exit 1
+          fi
+          for check in 'Number of signers: 1' \
+              'Verified using v2 scheme (APK Signature Scheme v2): true' \
+              'Verified using v3 scheme (APK Signature Scheme v3): true'; do
+            grep -Fqx "$check" "$report" || { echo "::error::Missing verification result: $check"; exit 1; }
+          done
           sha256sum "$apk" FullReader-demo.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
           cat SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
